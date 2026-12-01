@@ -1,8 +1,8 @@
 # Countersign audit report
 
-Records: 27  
+Records: 28  
 Chain check: intact  
-Chain head: `12de42b454d448edc86e1d2e3e82c9c28cb0fc15d77c7d568c85d0a704a613b7`
+Chain head: `7a49266152ce38db82f593565e1dc69c60b2b97cc9a5df7c152150e3488a2d77`
 
 Compare the chain head with the copy kept in write-once storage. If they differ, the ledger has been rewritten.
 
@@ -35,6 +35,7 @@ Compare the chain head with the copy kept in write-once storage. If they differ,
 | 2026-12-01 05:51 | 29 | `1817a09` | all clear | 0 / 4,180 | ₹0.00 | — | — |
 | 2026-12-01 05:56 | 30 | `8b914e6` | all clear | 0 / 4,180 | ₹0.00 | — | — |
 | 2026-12-01 11:47 | 32 | `bc1ff5c` | all clear | 0 / 4,180 | ₹0.00 | — | — |
+| 2026-12-01 12:44 | 32 | `7662d8f` | all clear | 0 / 4,180 | ₹0.00 | — | — |
 
 ## Evidence used by the latest decision
 
