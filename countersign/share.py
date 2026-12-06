@@ -206,6 +206,8 @@ def report(summaries: list[dict]) -> str:
 
     def table(title: str, by: str, keys) -> list[str]:
         counts = Counter(k for c in stops for k in keys(c))
+        if not counts:
+            return [f"## {title}", "", "None in these summaries.", ""]
         out = [f"## {title}", "", f"| {by} | Stopped | Fixed | Signed | Still stopped |", "|---|---:|---:|---:|---:|"]
         for key, n in counts.most_common():
             o = Counter(c["outcome"] for c in stops if key in keys(c))

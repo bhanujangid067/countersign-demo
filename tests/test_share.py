@@ -173,3 +173,10 @@ def test_manual_locks_a_copy_with_countersigns_key(tmp_path):
     assert run.returncode == 0, run.stdout + run.stderr
     locked = (tmp_path / "share" / "countersign-share-2026-11.age").read_bytes()
     assert locked.startswith(b"age-encryption.org/v1") and b"minor-read-as-major" not in locked
+
+
+def test_an_empty_table_says_so_in_words():
+    old = record()
+    old["checks_run"]["who_will_break"]["field_changes"] = []
+    text = share.report([share.build([old], "2026-11")])
+    assert "## Kinds of API change\n\nNone in these summaries." in text
