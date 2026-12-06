@@ -274,7 +274,8 @@ def main() -> int:
         raise SystemExit("Countersign: --month must look like 2026-11")
     if not args.ledger.is_file():
         raise SystemExit(f"Countersign: no audit ledger at {args.ledger}. It's the ledger.jsonl file on your "
-                         "audit-trail branch: git show origin/audit-trail:ledger.jsonl > ledger.jsonl")
+                         "audit-trail branch. Run this in your repo folder: mkdir -p share && "
+                         "git show origin/audit-trail:ledger.jsonl > share/ledger.jsonl")
     summary = build(read_ledger(args.ledger), args.month)
     print(plain(summary))
     if args.preview:
