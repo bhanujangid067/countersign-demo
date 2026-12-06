@@ -2,3 +2,7 @@
 __pycache__/
 .pytest_cache/
 out/
+
+# countersign share: locked summaries received, and summaries built here
+shares/
+share/

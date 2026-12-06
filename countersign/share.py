@@ -45,8 +45,8 @@ HERE = Path(__file__).resolve().parent
 FORMAT = "countersign-share/1"
 
 # Countersign's public key. Anyone may lock a file with it; only the private key can open it.
-# Empty until the key pair is made: `build` then writes the plain summary but can't lock it.
-SHARE_KEY = ""
+# Made with `age-keygen -pq=false`; the private key never leaves the key holder's laptop.
+SHARE_KEY = "age1wa4ds7t4k7dgny7ygc42uqk4vt8suk3ppzk2u0xjjsc7yske7p2qjk7c8q"
 
 # A classic age public key (age1 + 58 characters). Countersign's own key is a classic one, made with
 # `age-keygen -pq=false`, because older age versions (the ones `apt install age` gives) can't lock
@@ -172,8 +172,12 @@ def lock(summary: dict, recipient: str, out: Path) -> Path:
     if not AGE_KEY.match(recipient or ""):
         raise SystemExit("Countersign: no valid public key to lock the summary with.")
     out.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run([need_age(), "--encrypt", "--recipient", recipient, "--output", str(out)],
-                   input=json.dumps(summary, sort_keys=True).encode(), check=True)
+    # age 1.4+ warns that classic keys aren't post-quantum. True, and fine here: a summary holds
+    # nothing sensitive. Its messages are shown only if locking fails.
+    done = subprocess.run([need_age(), "--encrypt", "--recipient", recipient, "--output", str(out)],
+                          input=json.dumps(summary, sort_keys=True).encode(), capture_output=True)
+    if done.returncode:
+        raise SystemExit(f"Countersign: couldn't lock the summary: {done.stderr.decode().strip()}")
     return out
 
 
@@ -283,9 +287,6 @@ def main() -> int:
     plain_file = args.out_dir / f"countersign-share-{args.month}.json"
     plain_file.parent.mkdir(parents=True, exist_ok=True)
     plain_file.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
-    if not SHARE_KEY:
-        print(paint(f"Wrote {plain_file}. Not locked: this copy of Countersign has no public key yet.", "dim"))
-        return 0
     locked = lock(summary, SHARE_KEY, args.out_dir / f"countersign-share-{args.month}.age")
     print(paint(f"Exactly what's inside: {plain_file}", "dim"))
     print(paint(f"Locked summary: {locked}. Send it by email or upload; only Countersign can open it.", "green"))

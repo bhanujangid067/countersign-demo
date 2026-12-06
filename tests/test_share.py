@@ -158,3 +158,18 @@ def test_the_report_puts_unexplained_stops_first_in_line_to_learn():
     assert "| minor-read-as-major | 2 | 1 | 0 | 1 |" in text
     assert "| unit | 2 |" in text
     assert "## Not explained by any pattern" in text and text.count("% | too much |") == 2
+
+
+def test_countersign_ships_a_valid_classic_public_key():
+    """Classic (not post-quantum), so teams on older age versions can still lock to it."""
+    assert share.AGE_KEY.match(share.SHARE_KEY) and not share.SHARE_KEY.startswith("age1pq1")
+
+
+@needs_age
+def test_manual_locks_a_copy_with_countersigns_key(tmp_path):
+    (tmp_path / "countersign.yaml").write_text("api_name: x\nshare: manual\n")
+    append(tmp_path / "ledger.jsonl", record())
+    run = run_share("build", "--ledger", "ledger.jsonl", "--month", "2026-11", cwd=tmp_path)
+    assert run.returncode == 0, run.stdout + run.stderr
+    locked = (tmp_path / "share" / "countersign-share-2026-11.age").read_bytes()
+    assert locked.startswith(b"age-encryption.org/v1") and b"minor-read-as-major" not in locked
