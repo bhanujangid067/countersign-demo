@@ -292,6 +292,8 @@ def main() -> int:
 
     plain_file = args.out_dir / f"countersign-share-{args.month}.json"
     plain_file.parent.mkdir(parents=True, exist_ok=True)
+    # Keep summaries out of the team's git history, whatever their own .gitignore says.
+    (args.out_dir / ".gitignore").write_text("# Written by countersign share: never commit summaries.\n*\n")
     plain_file.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
     locked = lock(summary, SHARE_KEY, args.out_dir / f"countersign-share-{args.month}.age")
     print(paint(f"Exactly what's inside: {plain_file}", "dim"))

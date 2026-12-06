@@ -128,6 +128,7 @@ def test_manual_writes_the_plain_summary_the_team_can_read(tmp_path):
     run = run_share("build", "--ledger", "ledger.jsonl", "--month", "2026-11", cwd=tmp_path)
     assert run.returncode == 0, run.stdout + run.stderr
     written = json.loads((tmp_path / "share" / "countersign-share-2026-11.json").read_text())
+    assert (tmp_path / "share" / ".gitignore").read_text().splitlines()[-1] == "*"   # never committed
     assert written["format"] == share.FORMAT and written["changes_stopped"] == 1
 
 
