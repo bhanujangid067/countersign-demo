@@ -186,3 +186,34 @@ def test_an_empty_table_says_so_in_words():
 def test_a_missing_ledger_is_an_error_not_an_empty_summary(tmp_path):
     run = run_share("build", "--ledger", "nope.jsonl", "--preview", cwd=tmp_path)
     assert run.returncode == 1 and "no audit ledger at nope.jsonl" in run.stderr
+
+
+def test_the_page_escapes_whatever_a_summary_file_says():
+    """Summaries come from outside: a tampered one must not run code in the report page."""
+    evil = share.build([record()], "2026-11")
+    evil["stops"][0]["patterns"] = ['<script>alert(1)</script>']
+    evil["stops"][0]["field_changes"] = ['<img src=x onerror=alert(1)>']
+    evil["stops"][0]["unexplained"] = True
+    html = share.page([evil])
+    assert "<script>alert" not in html and "<img src=x" not in html
+    assert "&lt;script&gt;" in html
+    assert "default-src 'none'" in html          # and the page may not load or run anything anyway
+
+
+@needs_age
+def test_open_finds_shares_and_the_key_by_itself(tmp_path, monkeypatch):
+    subprocess.run(["age-keygen", "-pq=false", "-o", str(tmp_path / "key.txt")], capture_output=True, check=True)
+    public = next(l.split(": ")[1] for l in (tmp_path / "key.txt").read_text().splitlines() if "public key" in l)
+    (tmp_path / "shares").mkdir()
+    share.lock(share.build([record()], "2026-11"), public, tmp_path / "shares" / "a.age")
+    run = run_share("open", "--key", str(tmp_path / "key.txt"), "--text", cwd=tmp_path)
+    assert run.returncode == 0 and "Changes stopped: 1" in run.stdout, run.stderr
+
+
+def test_open_says_what_is_missing(tmp_path):
+    run = run_share("open", "--key", "nope", cwd=tmp_path)
+    assert run.returncode == 1 and "no locked summaries found" in run.stderr
+    (tmp_path / "shares").mkdir()
+    (tmp_path / "shares" / "a.age").write_text("x")
+    run = run_share("open", "--key", str(tmp_path / "nope"), cwd=tmp_path)
+    assert run.returncode == 1 and "no private key at" in run.stderr

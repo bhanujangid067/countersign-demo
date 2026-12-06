@@ -20,7 +20,8 @@ Usage (the team):
   python -m countersign.share build --ledger ledger.jsonl [--month 2026-11] [--preview]
 
 Usage (Countersign, with the private key):
-  python -m countersign.share open shares/*.age --key ~/countersign-share-key.txt [--out report.md]
+  python -m countersign.share open                 # every .age file in shares/, your key, a browser page
+  python -m countersign.share open --text          # the same report in the terminal
 
 Locking and unlocking use the `age` tool (https://age-encryption.org): `brew install age` or
 `apt install age`.
@@ -192,47 +193,132 @@ def unlock(path: Path, identity: Path) -> dict:
     return summary
 
 
-def report(summaries: list[dict]) -> str:
-    """Everything received, combined: what to add to the library and the packs next."""
-    stops = [c for s in summaries for c in s["stops"]]
-    real = [s for s in summaries if not s["sample_data"]]
-    lines = ["# What Countersign learned", "",
-             f"Summaries: {len(summaries)} ({len(summaries) - len(real)} on sample data)  ",
-             f"Changes checked: {sum(s['changes_checked'] for s in summaries):,}  ",
-             f"Changes stopped: {len(stops):,}  ",
-             f"Stopped although the team's own tests passed: {sum(c['unit_tests_passed'] for c in stops):,}", ""]
-    if not stops:
-        return "\n".join(lines + ["No stopped changes yet."]) + "\n"
+WAYS = ("too_much", "too_little", "charged", "turned_away")
 
-    def table(title: str, by: str, keys) -> list[str]:
+
+def combine(summaries: list[dict]) -> dict:
+    """Everything received, worked out once; `report` and `page` only draw it."""
+    stops = [c for s in summaries for c in s["stops"]]
+
+    def table(keys) -> list[list]:
         counts = Counter(k for c in stops for k in keys(c))
-        if not counts:
-            return [f"## {title}", "", "None in these summaries.", ""]
-        out = [f"## {title}", "", f"| {by} | Stopped | Fixed | Signed | Still stopped |", "|---|---:|---:|---:|---:|"]
+        rows = []
         for key, n in counts.most_common():
             o = Counter(c["outcome"] for c in stops if key in keys(c))
-            out.append(f"| {key} | {n} | {o['fixed']} | {o['signed']} | {o['still stopped']} |")
-        return out + [""]
+            rows.append([key, n, o["fixed"], o["signed"], o["still stopped"]])
+        return rows
 
-    lines += table("Bug patterns", "Pattern", lambda c: c["patterns"] or ["none matched"])
-    lines += table("Kinds of API change", "Change", lambda c: c["field_changes"])
-    lines += table("Pack rules broken", "Rule", lambda c: c["pack_rules_broken"])
+    unknown = []
+    for c in stops:
+        if not c["unexplained"]:
+            continue
+        rules = ", ".join(c["pack_rules_broken"]) or "—"
+        if c["own_rules_broken"]:
+            rules += f" + {c['own_rules_broken']} own"
+        unknown.append([", ".join(c["field_changes"]) or "—", rules, f"{c['share_wrong_pct']}%",
+                        ", ".join(w.replace("_", " ") for w in WAYS if c[w]) or "—", c["outcome"]])
+    return {
+        "summaries": len(summaries),
+        "sample": sum(1 for s in summaries if s["sample_data"]),
+        "months": sorted({s["month"] for s in summaries}),
+        "checked": sum(s["changes_checked"] for s in summaries),
+        "stopped": len(stops),
+        "tests_passed": sum(c["unit_tests_passed"] for c in stops),
+        "tables": [("Bug patterns", "Pattern", table(lambda c: c["patterns"] or ["none matched"])),
+                   ("Kinds of API change", "Change", table(lambda c: c["field_changes"])),
+                   ("Pack rules broken", "Rule", table(lambda c: c["pack_rules_broken"]))],
+        "unknown": unknown,
+    }
 
-    unknown = [c for c in stops if c["unexplained"]]
-    lines += ["## Not explained by any pattern", "",
-              "These are what the library should learn next. Look at them with the team during the pilot.", ""]
-    if unknown:
-        lines += ["| Field changed | Rules broken | Wrong | Which way | Outcome |", "|---|---|---:|---|---|"]
-        for c in unknown:
-            ways = ", ".join(w.replace("_", " ") for w in ("too_much", "too_little", "charged", "turned_away") if c[w])
-            rules = ", ".join(c["pack_rules_broken"]) or "—"
-            if c["own_rules_broken"]:
-                rules += f" + {c['own_rules_broken']} own"
-            lines.append(f"| {', '.join(c['field_changes']) or '—'} | {rules} | {c['share_wrong_pct']}% "
-                         f"| {ways or '—'} | {c['outcome']} |")
-    else:
-        lines.append("None: every stop matched a known pattern.")
+
+OUTCOMES = ["Stopped", "Fixed", "Signed", "Still stopped"]
+UNKNOWN_HEAD = ["Field changed", "Rules broken", "Wrong", "Which way", "Outcome"]
+UNKNOWN_NOTE = "These are what the library should learn next. Look at them with the team during the pilot."
+
+
+def report(summaries: list[dict]) -> str:
+    """The combined report as Markdown, for the terminal or a file."""
+    d = combine(summaries)
+    lines = ["# What Countersign learned", "",
+             f"Summaries: {d['summaries']} ({d['sample']} on sample data)  ",
+             f"Changes checked: {d['checked']:,}  ",
+             f"Changes stopped: {d['stopped']:,}  ",
+             f"Stopped although the team's own tests passed: {d['tests_passed']:,}", ""]
+    if not d["stopped"]:
+        return "\n".join(lines + ["No stopped changes yet."]) + "\n"
+
+    def md(head: list, rows: list[list], right: int) -> list[str]:
+        return (["| " + " | ".join(head) + " |", "|" + "---|" * (len(head) - right) + "---:|" * right]
+                + ["| " + " | ".join(str(v) for v in r) + " |" for r in rows])
+
+    for title, by, rows in d["tables"]:
+        lines += [f"## {title}", ""] + (md([by] + OUTCOMES, rows, 4) if rows else ["None in these summaries."]) + [""]
+    lines += ["## Not explained by any pattern", "", UNKNOWN_NOTE, ""]
+    lines += md(UNKNOWN_HEAD, d["unknown"], 0) if d["unknown"] else ["None: every stop matched a known pattern."]
     return "\n".join(lines) + "\n"
+
+
+def page(summaries: list[dict]) -> str:
+    """The combined report as one HTML page. Every value is escaped: summaries come from outside."""
+    from html import escape
+    d = combine(summaries)
+
+    def e(v) -> str:
+        return escape(str(v))
+
+    def tbl(head: list, rows: list[list], numeric_from: int) -> str:
+        th = "".join(f'<th{" class=n" if i >= numeric_from else ""}>{e(h)}</th>' for i, h in enumerate(head))
+        trs = "".join("<tr>" + "".join(f'<td{" class=n" if i >= numeric_from else ""}>{e(v)}</td>'
+                                       for i, v in enumerate(r)) + "</tr>" for r in rows)
+        return f"<table><thead><tr>{th}</tr></thead><tbody>{trs}</tbody></table>"
+
+    months = d["months"]
+    span = months[0] if len(months) == 1 else f"{months[0]} to {months[-1]}" if months else "no months"
+    stats = [("Changes checked", d["checked"]), ("Changes stopped", d["stopped"]),
+             ("Stopped although their tests passed", d["tests_passed"]), ("Not explained by a pattern", len(d["unknown"]))]
+    body = [f"<h1>What Countersign learned</h1>",
+            f"<p class=sub>{e(d['summaries'])} summaries, {e(span)}"
+            + (f" &middot; {e(d['sample'])} on sample data" if d["sample"] else "") + "</p>",
+            "<dl class=stats>" + "".join(f"<div><dt>{e(k)}</dt><dd>{e(f'{v:,}')}</dd></div>" for k, v in stats) + "</dl>"]
+    if not d["stopped"]:
+        body.append("<p>No stopped changes yet.</p>")
+    else:
+        body += ["<h2>Not explained by any pattern</h2>", f"<p class=note>{e(UNKNOWN_NOTE)}</p>",
+                 tbl(UNKNOWN_HEAD, d["unknown"], 99) if d["unknown"] else "<p>None: every stop matched a known pattern.</p>"]
+        for title, by, rows in d["tables"]:
+            body += [f"<h2>{e(title)}</h2>", tbl([by] + OUTCOMES, rows, 1) if rows else "<p>None in these summaries.</p>"]
+    body.append("<p class=foot>Made on this computer from locked summaries. Nothing was uploaded.</p>")
+    return PAGE.replace("{body}", "\n".join(body))
+
+
+PAGE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>What Countersign learned</title>
+<style>
+:root { --ink: #0c1a2b; --muted: #5b687d; --rule: #e5e9ef; --pen: #226192; --paper: #f6f7f9; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink);
+  font: 15px/1.5 "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 880px; margin: 0 auto; padding: 48px 24px 64px; }
+h1 { font-size: 32px; line-height: 1.15; letter-spacing: -.01em; margin: 0 0 6px; }
+h2 { font-size: 18px; margin: 40px 0 10px; }
+.sub, .note, .foot { color: var(--muted); margin: 0 0 12px; }
+.foot { margin-top: 48px; font-size: 13px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 28px 0 0; }
+.stats div { background: #fff; border: 1px solid var(--rule); border-radius: 10px; padding: 14px 16px; }
+dt { color: var(--muted); font-size: 13px; } dd { margin: 4px 0 0; font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
+table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--rule); border-radius: 10px; overflow: hidden; }
+th, td { text-align: left; padding: 9px 14px; border-bottom: 1px solid var(--rule); }
+th { font-size: 13px; color: var(--muted); font-weight: 500; background: #fbfcfd; }
+tr:last-child td { border-bottom: 0; }
+.n { text-align: right; font-variant-numeric: tabular-nums; }
+td:first-child { font-family: "IBM Plex Mono", ui-monospace, Menlo, monospace; font-size: 13.5px; }
+</style></head>
+<body><main>
+{body}
+</main></body></html>
+"""
 
 
 # ---------- command line ----------
@@ -255,19 +341,34 @@ def main() -> int:
     b.add_argument("--month", default=last_month(), help="YYYY-MM, default last month")
     b.add_argument("--out-dir", default=Path("share"), type=Path)
     b.add_argument("--preview", action="store_true", help="only show the summary; write and lock nothing")
-    o = sub.add_parser("open", help="unlock summaries with the private key and combine them")
-    o.add_argument("files", nargs="+", type=Path)
-    o.add_argument("--key", required=True, type=Path, help="the private key file")
-    o.add_argument("--out", type=Path)
+    o = sub.add_parser("open", help="unlock summaries with the private key and show them in the browser")
+    o.add_argument("files", nargs="*", type=Path, help="locked summaries, default every .age file in shares/")
+    o.add_argument("--key", default=Path.home() / "countersign-share-key.txt", type=Path,
+                   help="the private key file, default ~/countersign-share-key.txt")
+    o.add_argument("--text", action="store_true", help="print the report here instead of opening a page")
+    o.add_argument("--out", type=Path, help="write the report as Markdown to this file")
     args = parser.parse_args()
 
     if args.command == "open":
-        text = report([unlock(f, args.key) for f in args.files])
+        files = args.files or sorted(Path("shares").glob("*.age"))
+        if not files:
+            raise SystemExit("Countersign: no locked summaries found. Save the .age files you receive in a "
+                             "shares/ folder here, or name them: share open path/to/file.age")
+        if not args.key.is_file():
+            raise SystemExit(f"Countersign: no private key at {args.key}. Point to it with --key.")
+        summaries = [unlock(f, args.key) for f in files]
         if args.out:
-            args.out.write_text(text)
+            args.out.write_text(report(summaries))
             print(paint(f"Report written to {args.out}", "green"))
+        elif args.text:
+            print(report(summaries))
         else:
-            print(text)
+            import webbrowser
+            out = Path("shares") / "report.html"   # git-ignored, like the summaries
+            out.parent.mkdir(exist_ok=True)
+            out.write_text(page(summaries))
+            print(paint(f"Opened {len(files)} summaries. Report: {out}", "green"))
+            webbrowser.open(out.resolve().as_uri())
         return 0
 
     if not re.fullmatch(r"\d{4}-\d{2}", args.month):
