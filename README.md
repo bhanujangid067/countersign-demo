@@ -66,6 +66,20 @@ gh attestation verify ledger.jsonl --repo <owner>/<repo>
 
 After each merge to `main`, it also saves a money fingerprint of the release and warns if money out drifted by more than 0.5% since the last one.
 
+### Share what Countersign learns (optional)
+
+Countersign sends nothing anywhere by default. A team can choose to send one anonymous summary a month, so the money-bug library and the packs learn from real stops. Turn it on with `share: manual` in `countersign.yaml` on your main branch, then once a month:
+
+```bash
+python -m countersign.share build --ledger ledger.jsonl            # last month; --preview shows it and writes nothing
+```
+
+It prints the summary in plain words, saves exactly what's inside as a JSON file you can read, and locks a copy with Countersign's public key ([age](https://age-encryption.org), `brew install age` or `apt install age`). Send the locked file by email; only Countersign can open it.
+
+For each stopped change a summary holds: which known bug pattern it looked like, what kind of API field changed (unit, limit), how many apps were affected, which public pack rules broke (your own rules are only counted), the share of payments that came out wrong, which way (too much, too little, charged, turned away), whether your tests passed, and whether the change was fixed or signed.
+
+It never holds amounts, order ids, customer details, requests, code, commit or pull request ids, or the names of your repo, API, apps, company, people or rules. The summary is built from a fixed list of fields ([`share.py`](countersign/share.py)), so anything new in an audit record can't leak by accident.
+
 ---
 
 ## Try it on your laptop

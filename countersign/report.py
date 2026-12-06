@@ -209,7 +209,10 @@ def main() -> int:
         "checks_run": {
             "normal_tests": args.tests,
             "who_will_break": {"passed": callers["passed"], "callers_checked": callers["total"],
-                               "callers_affected": [c["name"] for c in callers["callers"] if c["affected"]]},
+                               "callers_affected": [c["name"] for c in callers["callers"] if c["affected"]],
+                               # Only the kinds of change (unit, maximum...), never the values; used by share.
+                               "field_changes": sorted({k for f in callers.get("changed_fields", [])
+                                                        for k in f["changes"]})},
             "is_the_money_right": {"passed": money["passed"], "replayed": money["replayed"],
                                    "wrong": money["wrong"],
                                    "over_refund_paise": money.get("over_refund_paise", 0),
