@@ -71,8 +71,11 @@ After each merge to `main`, it also saves a money fingerprint of the release and
 Countersign sends nothing anywhere by default. A team can choose to send one anonymous summary a month, so the money-bug library and the packs learn from real stops. Turn it on with `share: manual` in `countersign.yaml` on your main branch, then once a month:
 
 ```bash
-python -m countersign.share build --ledger ledger.jsonl            # last month; --preview shows it and writes nothing
+git show origin/audit-trail:ledger.jsonl > share/ledger.jsonl      # your audit ledger
+.venv/bin/python -m countersign.share build --ledger share/ledger.jsonl   # last month; add --month 2026-11 for another
 ```
+
+Add `--preview` to only see the summary: it works even while sharing is off, and writes nothing.
 
 It prints the summary in plain words, saves exactly what's inside as a JSON file you can read, and locks a copy with Countersign's public key ([age](https://age-encryption.org), `brew install age` or `apt install age`). Send the locked file by email; only Countersign can open it.
 

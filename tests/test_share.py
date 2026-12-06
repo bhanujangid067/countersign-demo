@@ -180,3 +180,8 @@ def test_an_empty_table_says_so_in_words():
     old["checks_run"]["who_will_break"]["field_changes"] = []
     text = share.report([share.build([old], "2026-11")])
     assert "## Kinds of API change\n\nNone in these summaries." in text
+
+
+def test_a_missing_ledger_is_an_error_not_an_empty_summary(tmp_path):
+    run = run_share("build", "--ledger", "nope.jsonl", "--preview", cwd=tmp_path)
+    assert run.returncode == 1 and "no audit ledger at nope.jsonl" in run.stderr
