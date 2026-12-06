@@ -23,9 +23,10 @@ approver:
 
 label: needs-payments-lead
 
-# Send Countersign one anonymous summary a month of what it stopped, so the bug library and
-# packs learn from real changes. off (default) | manual. See "Share what Countersign learns" in
-# the README for exactly what a summary holds. Read from the base branch, so a PR can't turn it on.
+# Send Countersign one short summary a month of what it stopped (no amounts, customer details,
+# code or names), so the bug library and packs learn from real changes. off (default) | manual.
+# See "Share what Countersign learns" in the README for exactly what a summary holds. Only the
+# copy on the default branch counts, so a PR or a local edit can't turn it on.
 share: off
 
 # This repo's payments are made up. Countersign says so wherever it shows them.
