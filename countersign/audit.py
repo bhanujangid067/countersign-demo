@@ -109,7 +109,11 @@ def append(ledger: Path, record: dict) -> dict:
 
 def verify(ledger: Path, expected_head: str | None = None) -> dict:
     """Recompute every link. Returns {"ok", "records", "head", "problem"}."""
-    records = read_ledger(ledger)
+    return verify_records(read_ledger(ledger), expected_head)
+
+
+def verify_records(records: list[dict], expected_head: str | None = None) -> dict:
+    """verify, for records already read (e.g. straight from the audit-trail branch)."""
     prev = GENESIS
     for i, rec in enumerate(records, start=1):
         if rec.get("prev_hash") != prev:

@@ -68,20 +68,22 @@ After each merge to `main`, it also saves a money fingerprint of the release and
 
 ### Share what Countersign learns (optional)
 
-Countersign sends nothing anywhere by default. A team can choose to send one anonymous summary a month, so the money-bug library and the packs learn from real stops. Turn it on with `share: manual` in `countersign.yaml` on your main branch, then once a month:
+Countersign sends nothing anywhere by default. A team can choose to send one short summary a month, so the money-bug library and the packs learn from real stops. The summary has no amounts, customer details, code or names in it. It isn't anonymous: we can see which team sent it.
+
+Turn it on with `share: manual` in `countersign.yaml` on your default branch. Only the default branch counts (`origin/HEAD`), so an edit on another branch, or one you haven't committed, can't turn it on. Then once a month, in your repo folder:
 
 ```bash
-mkdir -p share && git show origin/audit-trail:ledger.jsonl > share/ledger.jsonl   # your audit ledger
-.venv/bin/python -m countersign.share build --ledger share/ledger.jsonl   # last month; add --month 2026-11 for another
+git fetch origin
+.venv/bin/python -m countersign.share build   # last month; add --month 2026-11 for another
 ```
 
-Add `--preview` to only see the summary: it works even while sharing is off, and writes nothing.
+It reads the audit ledger straight from your `audit-trail` branch, checks its hash chain, and writes no copy of it. Add `--preview` to only see the summary: it works even while sharing is off, and writes nothing.
 
-It prints the summary in plain words, saves exactly what's inside as a JSON file you can read, and locks a copy with Countersign's public key ([age](https://age-encryption.org), `brew install age` or `apt install age`). Send the locked file by email; only Countersign can open it.
+It prints the summary in plain words, saves exactly what's inside as a JSON file you can read, and locks a copy with Countersign's public key ([age](https://age-encryption.org), `brew install age` or `apt install age`). Both go in a `share/` folder that git ignores. Send only the `.age` file; only Countersign can open it.
 
-For each stopped change a summary holds: which known bug pattern it looked like, what kind of API field changed (unit, limit), how many apps were affected, which public pack rules broke (your own rules are only counted), the share of payments that came out wrong, which way (too much, too little, charged, turned away), whether your tests passed, and whether the change was fixed or signed.
+For each stopped change a summary holds: which known bug pattern it looked like (or that the record is too old to say), how much of the wrong money no pattern explained, what kind of API field changed (unit, limit), how many apps were affected, which public pack rules broke (your own rules are only counted), the share of payments that came out wrong, which way (too much, too little, charged, turned away), whether your tests passed, failed or weren't run, and whether the change was fixed or signed. The summary also counts the changes Countersign checked that month.
 
-It never holds amounts, order ids, customer details, requests, code, commit or pull request ids, or the names of your repo, API, apps, company, people or rules. The summary is built from a fixed list of fields ([`share.py`](countersign/share.py)), so anything new in an audit record can't leak by accident.
+It never holds amounts, order ids, customer details, requests, code, commit or pull request ids, or the names of your repo, API, apps, company, people or rules. The summary is built from a fixed list of fields ([`share.py`](countersign/share.py)), so anything new in an audit record can't leak by accident. Only pattern and rule ids from Countersign's own fixed list are ever named.
 
 ---
 
@@ -146,6 +148,17 @@ Countersign is a GitHub Action. It runs in your CI, so your code and data stay w
 
 3. Copy [`countersign-review.yml`](.github/workflows/countersign-review.yml), so an approval re-runs the check.
 4. Make **Countersign** a required status check on your main branch, and dismiss stale approvals when new commits are pushed.
+5. If a job runs your normal tests, pass its result on, so audit records say whether your tests passed. Without it they say "not run":
+
+   ```yaml
+       countersign:
+         needs: tests
+         # ...as above, then:
+         steps:
+           - uses: bhanujangid067/countersign-demo@main
+             with:
+               tests: ${{ needs.tests.result }}
+   ```
 
 GitHub-hosted runners are GitHub's machines. If your payment data can't go there, use self-hosted runners.
 
