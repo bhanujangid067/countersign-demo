@@ -389,7 +389,7 @@ def report(summaries: list[dict]) -> str:
     for title, by, rows in d["tables"]:
         lines += [f"## {title}", ""] + (md([by] + OUTCOMES, rows, 4) if rows else ["None in these summaries."]) + [""]
     lines += ["## Not explained by any pattern", "", UNKNOWN_NOTE, ""]
-    lines += md(UNKNOWN_HEAD, d["unknown"], 0) if d["unknown"] else ["None: every stop matched a known pattern."]
+    lines += md(UNKNOWN_HEAD, d["unknown"], 0) if d["unknown"] else ["None: in every stop, known patterns explained most of the wrong money."]
     return "\n".join(lines) + "\n"
 
 
@@ -420,7 +420,7 @@ def page(summaries: list[dict]) -> str:
         body.append("<p>No stopped changes yet.</p>")
     else:
         body += ["<h2>Not explained by any pattern</h2>", f"<p class=note>{e(UNKNOWN_NOTE)}</p>",
-                 tbl(UNKNOWN_HEAD, d["unknown"], 99) if d["unknown"] else "<p>None: every stop matched a known pattern.</p>"]
+                 tbl(UNKNOWN_HEAD, d["unknown"], 99) if d["unknown"] else "<p>None: in every stop, known patterns explained most of the wrong money.</p>"]
         for title, by, rows in d["tables"]:
             body += [f"<h2>{e(title)}</h2>", tbl([by] + OUTCOMES, rows, 1) if rows else "<p>None in these summaries.</p>"]
     body.append("<p class=foot>Made on this computer from locked summaries. Nothing was uploaded.</p>")
