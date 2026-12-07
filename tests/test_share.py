@@ -90,7 +90,7 @@ def test_the_summary_has_exactly_these_fields():
     summary = share.build([record()], "2026-11")
     assert set(summary) == {"format", "summary_id", "month", "sample_data", "changes_checked", "changes_stopped", "stops"}
     assert set(summary["stops"][0]) == {
-        "patterns", "diagnosed", "unexplained_pct", "field_changes", "apps_affected", "pack_rules_broken",
+        "patterns", "diagnosis", "unexplained_pct", "field_changes", "apps_affected", "pack_rules_broken",
         "own_rules_broken", "share_wrong_pct", "too_much", "too_little", "charged", "turned_away", "unit_tests", "outcome"}
     assert share.validate(summary) is None
 
@@ -98,7 +98,7 @@ def test_the_summary_has_exactly_these_fields():
 def test_the_summary_keeps_what_the_library_can_learn_from():
     [stop] = share.build([record()], "2026-11")["stops"]
     assert stop["patterns"] == ["minor-read-as-major", "team-pattern"]   # private pattern: not named
-    assert stop["diagnosed"] is True and stop["unexplained_pct"] == 8      # 100 of 1,300
+    assert stop["diagnosis"] == "diagnosed" and stop["unexplained_pct"] == 8      # 100 of 1,300
     assert stop["field_changes"] == ["description", "unit"]
     assert stop["apps_affected"] == 2
     assert stop["pack_rules_broken"] == ["india-refund-not-negative"]    # public pack rule: named
@@ -128,11 +128,31 @@ def test_an_old_record_is_not_diagnosed_rather_than_unexplained():
     del old["record_version"]
     del old["checks_run"]["is_the_money_right"]["diagnosis"]
     [stop] = share.build([old], "2026-11")["stops"]
-    assert (stop["diagnosed"], stop["patterns"], stop["unexplained_pct"]) == (False, [], 0)
+    assert (stop["diagnosis"], stop["patterns"], stop["unexplained_pct"]) == ("older record", [], 0)
     assert stop["unit_tests"] == "not run"     # old records said "passed" whatever happened
-    assert "not diagnosed" in share.plain(share.build([old], "2026-11"))
+    assert "not diagnosed (an audit record from an older Countersign)" in share.plain(share.build([old], "2026-11"))
     d = share.combine([share.build([old], "2026-11")])
     assert d["unknown"] == [] and d["not_diagnosed"] == 1
+
+
+def test_a_failed_replay_is_not_called_an_older_record():
+    """check_money writes diagnosis None when it can't trust the replay: that's not an old record."""
+    r = record()
+    r["checks_run"]["is_the_money_right"].update(diagnosis=None, wrong=0, error="replay data is missing")
+    summary = share.build([r], "2026-11")
+    assert summary["stops"][0]["diagnosis"] == "replay failed"
+    assert "the replay couldn't be trusted" in share.plain(summary)
+    d = share.combine([summary])
+    assert d["unknown"] == [] and d["tables"][0][2][0][0] == "not diagnosed (replay failed)"
+
+
+def test_a_stop_with_no_wrong_payments_isnt_called_unmatched():
+    """A stop for a caller that breaks, with the money right, has nothing to diagnose."""
+    r = record()
+    r["checks_run"]["is_the_money_right"].update(wrong=0, diagnosis={"causes": [], "unexplained": 0, "total": 0})
+    summary = share.build([r], "2026-11")
+    assert "nothing to diagnose" in share.plain(summary)
+    assert share.combine([summary])["tables"][0][2][0][0] == "no wrong payments"
 
 
 def test_only_stops_mostly_unexplained_are_in_line_to_learn():
@@ -179,6 +199,11 @@ def test_the_same_month_gives_the_same_id():
     assert "cs-1" not in a["summary_id"]
 
 
+def test_empty_months_from_two_teams_are_not_duplicates():
+    a, b = share.build([], "2026-11"), share.build([], "2026-11")
+    assert a["summary_id"] != b["summary_id"] and share.validate(a) is None
+
+
 def test_a_real_audit_record_names_the_kind_of_field_change(head, tmp_path):
     """End to end: the rupees change records 'unit' in the audit record, and share passes it on."""
     make_rupees_change(head)
@@ -190,10 +215,11 @@ def test_a_real_audit_record_names_the_kind_of_field_change(head, tmp_path):
     audit = json.loads((tmp_path / "audit.json").read_text())
     assert "unit" in audit["checks_run"]["who_will_break"]["field_changes"]
     assert audit["record_version"] == 2 and audit["checks_run"]["normal_tests"] == "passed"
+    assert len(audit["base_commit"]) == 40      # the repo is a git checkout
     month = audit["created_at"][:7]
     [stop] = share.build([audit], month)["stops"]
     assert stop["patterns"] == ["minor-read-as-major"] and "unit" in stop["field_changes"]
-    assert stop["diagnosed"] and stop["unit_tests"] == "passed"
+    assert stop["diagnosis"] == "diagnosed" and stop["unit_tests"] == "passed"
     assert "paise" not in json.dumps(stop) and "rupees" not in json.dumps(stop)   # kinds, not values
 
 
@@ -357,6 +383,29 @@ def test_open_skips_bad_files_and_counts_a_summary_once(tmp_path):
     summaries, skipped = share.unlock_all(sorted(tmp_path.glob("*.age")), key)
     assert summaries == [good] and len(skipped) == 3
     assert "\x1b" not in "".join(skipped)
+
+
+@needs_age
+def test_a_newer_version_of_the_same_month_is_flagged(tmp_path):
+    public = make_key(tmp_path / "key.txt")
+    early = share.build([record("1")], "2026-11")                                     # still stopped
+    late = share.build([record("1"), record("1", "all clear", "2026-12-02T10:00:00+00:00")], "2026-11")  # fixed
+    assert early["summary_id"] == late["summary_id"] and early != late
+    share.lock(early, public, tmp_path / "a.age")
+    share.lock(late, public, tmp_path / "b.age")
+    summaries, skipped = share.unlock_all([tmp_path / "a.age", tmp_path / "b.age"], share.load_key(tmp_path / "key.txt"))
+    assert len(summaries) == 1 and "another version" in skipped[0]
+
+
+def test_error_text_is_made_safe_to_print():
+    assert share.printable("bad \x1b]52;c;ZXZpbA==\x07 header\n") == "bad ?]52;c;ZXZpbA==? header?"
+
+
+def test_a_ledger_line_that_isnt_json_is_refused(tmp_path):
+    work = team_repo(tmp_path)
+    (work / "bad.jsonl").write_text("{not json\n")
+    run = run_share("build", "--ledger", "bad.jsonl", "--preview", cwd=work)
+    assert run.returncode == 1 and "isn't JSON" in run.stderr
 
 
 def test_the_report_puts_unexplained_stops_first_in_line_to_learn():

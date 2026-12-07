@@ -2,9 +2,9 @@
 
 Once a month, a team that has turned sharing on runs `build`. It reads their audit ledger and
 writes one short summary of the changes Countersign stopped, with no amounts, customer details,
-code or names in it: which known money bug it
-looked like, what kind of API field changed, which public pack rules broke, roughly how many
-payments came out wrong, and whether the change was fixed or signed. The team reads the summary
+code or names in it: which known money bug each looked like, what kind of API field changed,
+which public pack rules broke, roughly how many payments came out wrong, and whether the change
+was fixed or signed. The team reads the summary
 in plain text first. Then it is locked with Countersign's public `age` key, so only the holder of
 the matching private key can read it, and the team sends the locked file however they like.
 
@@ -16,7 +16,8 @@ can't leak by accident.
 
 Sharing is off unless `share: manual` is set in countersign.yaml on the team's default branch
 (origin/HEAD). The copy in the folder you run in doesn't count, so an edit on a branch, committed
-or not, can't turn it on. `share: auto` (a scheduled upload) comes later.
+or not, can't turn it on by accident. (Someone at the team who rewrites their own git refs on
+purpose can still send; the switch is the team's consent, not a lock.) `share: auto` comes later.
 
 Usage (the team, in their repo folder):
   python -m countersign.share build [--month 2026-11] [--preview]   # reads origin/audit-trail itself
@@ -33,6 +34,7 @@ import argparse
 import hashlib
 import json
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -76,6 +78,9 @@ PUBLIC_RULES = frozenset({
 FIELD_KINDS = frozenset({"unit", "maximum", "type", "description"})
 OUTCOMES_SENT = ("fixed", "signed", "still stopped")
 TEST_STATES = ("passed", "failed", "not run")
+# "older record": written before Countersign diagnosed changes (no diagnosis key at all).
+# "replay failed": the replay couldn't be trusted, so there was nothing to diagnose.
+DIAGNOSIS_STATES = ("diagnosed", "older record", "replay failed")
 WAYS = ("too_much", "too_little", "charged", "turned_away")
 # A stop goes on the "learn next" list when at least this much of its wrong money no pattern explained.
 UNEXPLAINED_MIN_PCT = 10
@@ -115,8 +120,12 @@ def summarize_change(record: dict, outcome: str) -> dict:
     callers = checks.get("who_will_break", {})
     money = checks.get("is_the_money_right", {})
     diagnosis = money.get("diagnosis")
-    # An older record has no diagnosis at all. "Never diagnosed" isn't "no pattern matched".
-    diagnosed = isinstance(diagnosis, dict)
+    # "Never diagnosed" isn't "no pattern matched", and there are two ways to be never diagnosed.
+    if isinstance(diagnosis, dict):
+        state = "diagnosed"
+    else:
+        state = "replay failed" if "diagnosis" in money else "older record"
+    diagnosed = state == "diagnosed"
     causes = (diagnosis or {}).get("causes") or []
     unexplained, total = (diagnosis or {}).get("unexplained", 0), (diagnosis or {}).get("total", 0)
     broken = [r for r in money.get("rules", []) if r.get("broken")]
@@ -125,7 +134,7 @@ def summarize_change(record: dict, outcome: str) -> dict:
     return {
         # which known bug it looked like: public library ids only
         "patterns": sorted({c["id"] if c.get("id") in PUBLIC_PATTERNS else "team-pattern" for c in causes}),
-        "diagnosed": diagnosed,
+        "diagnosis": state,
         # how much of the wrong money no pattern explained, in whole percent (the cases to learn from)
         "unexplained_pct": round(100 * unexplained / total) if diagnosed and total else 0,
         # what kind of API field changed (unit, maximum, type, description), never the values
@@ -172,7 +181,10 @@ def build(records: list[dict], month: str) -> dict:
         "format": FORMAT,
         # The same month built twice gives the same id, so a summary sent twice is counted once.
         # It's a one-way hash of the month's audit ids: it says nothing about them.
-        "summary_id": hashlib.sha256("\n".join([FORMAT, month, *sorted(ids)]).encode()).hexdigest()[:16],
+        # A month with no records has nothing to hash, and every team's empty month would share
+        # one id, so it gets a random one instead.
+        "summary_id": (hashlib.sha256("\n".join([FORMAT, month, *sorted(ids)]).encode()).hexdigest()[:16]
+                       if ids else secrets.token_hex(8)),
         "month": month,
         "sample_data": any("note" in r for r in month_records),
         "changes_checked": checked,
@@ -183,7 +195,7 @@ def build(records: list[dict], month: str) -> dict:
 
 # ---------- checking a summary that came from outside ----------
 
-STOP_KEYS = {"patterns", "diagnosed", "unexplained_pct", "field_changes", "apps_affected", "pack_rules_broken",
+STOP_KEYS = {"patterns", "diagnosis", "unexplained_pct", "field_changes", "apps_affected", "pack_rules_broken",
              "own_rules_broken", "share_wrong_pct", *WAYS, "unit_tests", "outcome"}
 SUMMARY_KEYS = {"format", "summary_id", "month", "sample_data", "changes_checked", "changes_stopped", "stops"}
 
@@ -206,7 +218,8 @@ def validate(summary) -> str | None:
     if type(summary["sample_data"]) is not bool or not _count(summary["changes_checked"]):
         return "its totals aren't valid"
     stops = summary["stops"]
-    if not isinstance(stops, list) or summary["changes_stopped"] != len(stops) or len(stops) > summary["changes_checked"]:
+    if (not isinstance(stops, list) or not _count(summary["changes_stopped"])
+            or summary["changes_stopped"] != len(stops) or len(stops) > summary["changes_checked"]):
         return "its stopped changes don't add up"
     for c in stops:
         if not isinstance(c, dict) or set(c) != STOP_KEYS:
@@ -216,7 +229,7 @@ def validate(summary) -> str | None:
         for key, allowed in lists:
             if not isinstance(c[key], list) or not all(isinstance(v, str) and v in allowed for v in c[key]):
                 return f"a stopped change has an unknown value in {key}"
-        if not all(type(c[k]) is bool for k in ("diagnosed", *WAYS)):
+        if not all(type(c[k]) is bool for k in WAYS):
             return "a stopped change has a yes/no field that isn't yes or no"
         if not (_count(c["apps_affected"], 10_000) and _count(c["own_rules_broken"], 10_000)
                 and _count(c["unexplained_pct"], 100)):
@@ -224,8 +237,9 @@ def validate(summary) -> str | None:
         pct = c["share_wrong_pct"]
         if type(pct) not in (int, float) or not 0 <= pct <= 100:
             return "a stopped change has a percent out of range"
-        if c["unit_tests"] not in TEST_STATES or c["outcome"] not in OUTCOMES_SENT:
-            return "a stopped change has an unknown test result or outcome"
+        if (c["unit_tests"] not in TEST_STATES or c["outcome"] not in OUTCOMES_SENT
+                or c["diagnosis"] not in DIAGNOSIS_STATES):
+            return "a stopped change has an unknown test result, outcome or diagnosis state"
     return None
 
 
@@ -237,8 +251,12 @@ def plain(summary: dict) -> str:
              f"Changes checked: {s['changes_checked']}   stopped: {s['changes_stopped']}", ""]
     for i, c in enumerate(s["stops"], 1):
         ways = [w.replace("_", " ") for w in WAYS if c[w]]
-        if not c["diagnosed"]:
+        if c["diagnosis"] == "older record":
             looked = "not diagnosed (an audit record from an older Countersign)"
+        elif c["diagnosis"] == "replay failed":
+            looked = "not diagnosed (the replay couldn't be trusted)"
+        elif not c["share_wrong_pct"]:
+            looked = "nothing to diagnose (no payment came out wrong)"
         else:
             looked = ", ".join(c["patterns"]) or "no known pattern"
             if c["patterns"] and c["unexplained_pct"]:
@@ -284,7 +302,7 @@ def load_key(path: Path) -> bytes:
     """The private key, ready to use. A key file locked with a passphrase (`age -p`) is opened once
     here, so the passphrase is asked for once, not once per summary. age asks on the terminal."""
     data = path.read_bytes()
-    if not data.startswith(b"age-encryption.org/"):
+    if not data.lstrip().startswith((b"age-encryption.org/", b"-----BEGIN AGE ENCRYPTED FILE-----")):
         return data
     done = subprocess.run([need_age(), "--decrypt", str(path)], stdout=subprocess.PIPE)
     if done.returncode:
@@ -307,20 +325,32 @@ def unlock(path: Path, key: bytes) -> dict:
     return summary
 
 
+def printable(text: str) -> str:
+    """Text safe to print: age's error messages can quote bytes from a file anyone could have made,
+    and control characters in them could rewrite the terminal."""
+    return "".join(ch if ch.isprintable() else "?" for ch in text)
+
+
 def unlock_all(files: list[Path], key: bytes) -> tuple[list[dict], list[str]]:
     """Every file that opens and checks out, and a line for each one that doesn't. A bad file is
     skipped, not fatal, and a summary received twice is counted once."""
-    summaries, skipped, seen = [], [], set()
+    summaries, skipped, seen = [], [], {}
     for f in files:
         try:
             s = unlock(f, key)
         except SystemExit as e:
-            skipped.append(str(e).removeprefix("Countersign: "))
+            skipped.append(printable(str(e).removeprefix("Countersign: ")))
             continue
-        if s["summary_id"] in seen:
-            skipped.append(f"{f}: the same summary as another file, counted once")
+        first = seen.get(s["summary_id"])
+        if first is not None:
+            if s == first[1]:
+                skipped.append(printable(f"{f}: the same summary as {first[0]}, counted once"))
+            else:
+                # Same month, same team, built again later: outcomes may have moved on since.
+                skipped.append(printable(f"{f}: another version of the summary in {first[0]} (built again "
+                                         "later?). Only the first is counted; ask the team which is newer."))
             continue
-        seen.add(s["summary_id"])
+        seen[s["summary_id"]] = (f, s)
         summaries.append(s)
     return summaries, skipped
 
@@ -339,7 +369,7 @@ def combine(summaries: list[dict]) -> dict:
 
     unknown = []
     for c in stops:
-        if not c["diagnosed"] or c["unexplained_pct"] < UNEXPLAINED_MIN_PCT:
+        if c["diagnosis"] != "diagnosed" or c["unexplained_pct"] < UNEXPLAINED_MIN_PCT:
             continue
         rules = ", ".join(c["pack_rules_broken"]) or "—"
         if c["own_rules_broken"]:
@@ -354,9 +384,10 @@ def combine(summaries: list[dict]) -> dict:
         "stopped": len(stops),
         "tests_passed": sum(c["unit_tests"] == "passed" for c in stops),
         "tests_known": sum(c["unit_tests"] != "not run" for c in stops),
-        "not_diagnosed": sum(not c["diagnosed"] for c in stops),
+        "not_diagnosed": sum(c["diagnosis"] != "diagnosed" for c in stops),
         "tables": [("Bug patterns", "Pattern",
-                    table(lambda c: (c["patterns"] or ["none matched"]) if c["diagnosed"] else ["not diagnosed"])),
+                    table(lambda c: [f"not diagnosed ({c['diagnosis']})"] if c["diagnosis"] != "diagnosed"
+                          else c["patterns"] or (["none matched"] if c["share_wrong_pct"] else ["no wrong payments"]))),
                    ("Kinds of API change", "Change", table(lambda c: c["field_changes"])),
                    ("Pack rules broken", "Rule", table(lambda c: c["pack_rules_broken"]))],
         "unknown": unknown,
@@ -367,6 +398,8 @@ OUTCOMES = ["Stopped", "Fixed", "Signed", "Still stopped"]
 UNKNOWN_HEAD = ["Field changed", "Rules broken", "Not explained", "Wrong", "Which way", "Outcome"]
 UNKNOWN_NOTE = (f"Stops where no pattern explained at least {UNEXPLAINED_MIN_PCT}% of the wrong payments. These are "
                 "what the library should learn next. Look at them with the team during the pilot.")
+UNKNOWN_NONE = (f"None: in every diagnosed stop, known patterns explained more than {100 - UNEXPLAINED_MIN_PCT}% "
+                "of the wrong payments.")
 
 
 def report(summaries: list[dict]) -> str:
@@ -378,7 +411,7 @@ def report(summaries: list[dict]) -> str:
              f"Changes stopped: {d['stopped']:,}  ",
              f"Stopped although the team's own tests passed: {d['tests_passed']:,} of {d['tests_known']:,} "
              "with a known test result  ",
-             f"Not diagnosed (records from an older Countersign): {d['not_diagnosed']:,}", ""]
+             f"Not diagnosed (older records or failed replays): {d['not_diagnosed']:,}", ""]
     if not d["stopped"]:
         return "\n".join(lines + ["No stopped changes yet."]) + "\n"
 
@@ -389,7 +422,7 @@ def report(summaries: list[dict]) -> str:
     for title, by, rows in d["tables"]:
         lines += [f"## {title}", ""] + (md([by] + OUTCOMES, rows, 4) if rows else ["None in these summaries."]) + [""]
     lines += ["## Not explained by any pattern", "", UNKNOWN_NOTE, ""]
-    lines += md(UNKNOWN_HEAD, d["unknown"], 0) if d["unknown"] else ["None: in every stop, known patterns explained most of the wrong money."]
+    lines += md(UNKNOWN_HEAD, d["unknown"], 0) if d["unknown"] else [UNKNOWN_NONE]
     return "\n".join(lines) + "\n"
 
 
@@ -411,7 +444,7 @@ def page(summaries: list[dict]) -> str:
     span = months[0] if len(months) == 1 else f"{months[0]} to {months[-1]}" if months else "no months"
     stats = [("Changes checked", d["checked"]), ("Changes stopped", d["stopped"]),
              (f"Stopped although their tests passed (of {d['tests_known']:,} known)", d["tests_passed"]),
-             ("Not explained by a pattern", len(d["unknown"])), ("Not diagnosed (older records)", d["not_diagnosed"])]
+             ("Not explained by a pattern", len(d["unknown"])), ("Not diagnosed (older records or failed replays)", d["not_diagnosed"])]
     body = [f"<h1>What Countersign learned</h1>",
             f"<p class=sub>{e(d['summaries'])} summaries, {e(span)}"
             + (f" &middot; {e(d['sample'])} on sample data" if d["sample"] else "") + "</p>",
@@ -420,7 +453,7 @@ def page(summaries: list[dict]) -> str:
         body.append("<p>No stopped changes yet.</p>")
     else:
         body += ["<h2>Not explained by any pattern</h2>", f"<p class=note>{e(UNKNOWN_NOTE)}</p>",
-                 tbl(UNKNOWN_HEAD, d["unknown"], 99) if d["unknown"] else "<p>None: in every stop, known patterns explained most of the wrong money.</p>"]
+                 tbl(UNKNOWN_HEAD, d["unknown"], 99) if d["unknown"] else f"<p>{e(UNKNOWN_NONE)}</p>"]
         for title, by, rows in d["tables"]:
             body += [f"<h2>{e(title)}</h2>", tbl([by] + OUTCOMES, rows, 1) if rows else "<p>None in these summaries.</p>"]
     body.append("<p class=foot>Made on this computer from locked summaries. Nothing was uploaded.</p>")
@@ -476,7 +509,11 @@ def default_branch_config(ref: str) -> dict:
     for path in ("countersign.yaml", "countersign/config.yaml"):
         text = git_show(ref, path)
         if text is not None:
-            return yaml.safe_load(text) or {}
+            try:
+                config = yaml.safe_load(text) or {}
+            except yaml.YAMLError as e:
+                raise SystemExit(f"Countersign: countersign.yaml on {ref} isn't valid YAML, so sharing stays off: {e}")
+            return config if isinstance(config, dict) else {}
     raise SystemExit(f"Countersign: couldn't read countersign.yaml from {ref}, so sharing stays off. Run "
                      "`git fetch origin` and `git remote set-head origin --auto`, or name your main branch "
                      "with --base-ref origin/main.")
@@ -494,7 +531,10 @@ def read_records(ledger: Path | None, ref: str) -> list[dict]:
         if text is None:
             raise SystemExit(f"Countersign: couldn't read ledger.jsonl from {ref}. Run this in your repo folder "
                              "after `git fetch origin`, or point to a copy with --ledger.")
-    records = [json.loads(line) for line in text.splitlines() if line.strip()]
+    try:
+        records = [json.loads(line) for line in text.splitlines() if line.strip()]
+    except ValueError as e:
+        raise SystemExit(f"Countersign: the audit ledger has a line that isn't JSON, so nothing is summarised: {e}")
     check = verify_records(records)
     if not check["ok"]:
         raise SystemExit(f"Countersign: the audit ledger doesn't check out, so nothing is summarised: {check['problem']}")
