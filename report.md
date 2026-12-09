@@ -1,8 +1,8 @@
 # Countersign audit report
 
-Records: 40  
+Records: 41  
 Chain check: intact  
-Chain head: `b1f8aeb05cbd524e8dc924d6403bf380b573ba22bbc8aeb08da2b2d9470e18ee`
+Chain head: `fde80c8c7af9b5fd7c23ad12023bff15b785601800e9bddbc4ca5c215d9a67b8`
 
 Compare the chain head with the copy kept in write-once storage. If they differ, the ledger has been rewritten.
 
@@ -48,8 +48,17 @@ Compare the chain head with the copy kept in write-once storage. If they differ,
 | 2026-12-07 07:49 | 37 | `3e3dfbb` | all clear | 0 / 4,180 | ₹0.00 | ₹0.00 | ₹0.00 | ₹0.00 | — | — |
 | 2026-12-09 04:33 | 40 | `7f0d305` | all clear | 0 / 4,180 | ₹0.00 | ₹0.00 | ₹0.00 | ₹0.00 | — | — |
 | 2026-12-09 04:35 | 5 | `d63b244` | stopped | 7 / 4,180 | ₹0.00 | ₹0.00 | ₹0.00 | ₹10.0 lakh | — | — |
+| 2026-12-09 04:37 | 5 | `d63b244` | stopped | 7 / 4,180 | ₹0.00 | ₹0.00 | ₹0.00 | ₹10.0 lakh | — | — |
 
 ## Evidence used by the latest decision
 
+| Input | File | SHA-256 |
+|---|---|---|
+| config | `countersign.yaml` | `a06e06585e4ed3b4…` |
+| rules | `countersign/rules.yaml` | `ce1d2db5fafb14da…` |
+| money_bug_library | `countersign/library/money_bugs.yaml` | `3545076ffaa917c9…` |
+| replay_data | `data/refunds_last_week.csv` | `924d670eff35d601…` |
+| gateway_log | `data/gateway_log.jsonl` | `6e67e781b473983d…` |
+| pack:india | `countersign/packs/india.yaml` | `5df3fa00ec6b518d…` |
 
 Each record also holds the full rules, results and examples; see the ledger file.
